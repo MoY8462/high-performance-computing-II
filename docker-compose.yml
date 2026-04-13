@@ -1,0 +1,45 @@
+version: '3.8'
+
+services:
+  redis:
+    image: redis:alpine
+    ports:
+      - "6379:6379"
+
+  worker1:
+    build: ./worker
+    volumes:
+      - ./data:/app/data:ro  # ro = Read Only. Crucial para no duplicar datos.
+    environment:
+      - REDIS_HOST=redis
+      - WORKER_ID=1
+      - PYTHONUNBUFFERED=1
+      - FILE_URL=http://fileserver/data/cadenas.txt
+
+  worker2:
+    build: ./worker
+    volumes:
+      - ./data:/app/data:ro
+    environment:
+      - REDIS_HOST=redis
+      - WORKER_ID=2
+      - PYTHONUNBUFFERED=1
+      - FILE_URL=http://fileserver/data/cadenas.txt
+
+  master:
+    build: ./master
+    depends_on:
+      - redis
+    ports:
+      - "8000:8000"
+    environment:
+      - REDIS_HOST=redis
+  fileserver:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      # Montamos el archivo de 5GB
+      - ./data:/usr/share/nginx/html/data:ro
+      # NUEVO: Inyectamos nuestra configuración optimizada
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
