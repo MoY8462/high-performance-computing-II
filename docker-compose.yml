@@ -1,6 +1,7 @@
 services:
   redis:
     image: redis:alpine
+    # Permitimos conexiones externas por si luego conectas la Máquina B
     command: redis-server --protected-mode no
     ports:
       - "0.0.0.0:6379:6379"
@@ -17,7 +18,7 @@ services:
     build: ./worker
     environment:
       - REDIS_HOST=redis
-      - FILE_URL=http://fileserver/data/cadenas.txt
+      - BASE_URL=http://fileserver/data/chunks/
       - PYTHONUNBUFFERED=1
 
   master:
@@ -26,7 +27,9 @@ services:
       - redis
     ports:
       - "8000:8000"
+    volumes:
+      # Permitimos al maestro ver los chunks
+      - ./data/chunks:/app/data/chunks:ro
     environment:
       - REDIS_HOST=redis
-      - FILE_URL=http://fileserver/data/cadenas.txt
       - PYTHONUNBUFFERED=1

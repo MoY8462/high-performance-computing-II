@@ -13,3 +13,6 @@ docker compose up --build --scale worker=2
 
 docker compose down
 docker compose up --build --scale worker_remoto=10
+
+#### IP
+ipconfig getifaddr en0

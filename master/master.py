@@ -2,46 +2,37 @@ import os
 import time
 import redis
 import asyncio
-import requests
 from fastapi import FastAPI
 
 app = FastAPI()
 redis_host = os.getenv('REDIS_HOST', 'localhost')
-file_url = os.getenv('FILE_URL')
 r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
 
-CHUNK_SIZE_MB = 100 
-CHUNK_SIZE_BYTES = CHUNK_SIZE_MB * 1024 * 1024
-
-def obtener_tamano_archivo():
-    response = requests.head(file_url)
-    response.raise_for_status()
-    return int(response.headers.get('Content-Length', 0))
+# El maestro leerá la carpeta de chunks directamente
+CHUNKS_DIR = "/app/data/chunks"
 
 @app.post("/contar/{cadena_objetivo}")
 async def contar_busqueda(cadena_objetivo: str):
     try:
-        total_bytes = obtener_tamano_archivo()
+        # Detectamos cuántos archivos .gz hay
+        archivos_gz = [f for f in os.listdir(CHUNKS_DIR) if f.endswith('.gz')]
     except Exception as e:
-        return {"error": f"Nginx no responde: {e}"}
+        return {"error": f"No se encontraron los chunks en {CHUNKS_DIR}"}
 
+    num_tareas = len(archivos_gz)
     print(f"\n--- INICIANDO BÚSQUEDA ---")
-    print(f"📦 Tamaño total del archivo: {total_bytes / (1024**3):.2f} GB")
+    print(f"📦 Distruibuyendo {num_tareas} paquetes comprimidos.")
     
     r.set('total_matches', 0)
     r.set('tasks_completed', 0)
     r.delete('search_tasks')
     
     start_time = time.time()
-    inicio = 0
-    num_tareas = 0
-    while inicio < total_bytes:
-        fin = min(inicio + CHUNK_SIZE_BYTES, total_bytes)
-        r.rpush('search_tasks', f"{cadena_objetivo},{inicio},{fin}")
-        inicio = fin
-        num_tareas += 1
     
-    print(f"🧩 Archivo dividido en {num_tareas} micro-tareas de {CHUNK_SIZE_MB}MB")
+    # Repartimos el nombre de los archivos, ya no los bytes
+    for archivo in archivos_gz:
+        r.rpush('search_tasks', f"{cadena_objetivo},{archivo}")
+    
     r.set('total_tasks_count', num_tareas)
 
     while int(r.get('tasks_completed') or 0) < num_tareas:
@@ -50,5 +41,14 @@ async def contar_busqueda(cadena_objetivo: str):
     total = int(r.get('total_matches') or 0)
     elapsed = time.time() - start_time
     
-    print(f"✅ Búsqueda finalizada en {elapsed:.2f}s. Total: {total}")
-    return {"coincidencias": total, "tiempo": elapsed}
+    print(f"✅ Búsqueda completada en {elapsed:.2f}s.")
+    return {"coincidencias": total, "tiempo": elapsed, "chunks_procesados": num_tareas}
+
+@app.get("/estado")
+def obtener_estado():
+    workers_activos = r.keys("worker_live:*")
+    return {
+        "workers_online": len(workers_activos),
+        "tareas_pendientes": r.llen("search_tasks"),
+        "tareas_completadas": r.get("tasks_completed") or 0
+    }
