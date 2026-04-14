@@ -2,42 +2,53 @@ import os
 import time
 import redis
 import asyncio
+import requests
 from fastapi import FastAPI
 
 app = FastAPI()
 redis_host = os.getenv('REDIS_HOST', 'localhost')
+file_url = os.getenv('FILE_URL')
 r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
 
-BYTES_POR_LINEA = 13
-TOTAL_CADENAS = 400000000
-TOTAL_BYTES = BYTES_POR_LINEA * TOTAL_CADENAS
-NUM_CHUNKS = int(os.getenv('NUM_CHUNKS', '4')) 
+CHUNK_SIZE_MB = 100 
+CHUNK_SIZE_BYTES = CHUNK_SIZE_MB * 1024 * 1024
+
+def obtener_tamano_archivo():
+    response = requests.head(file_url)
+    response.raise_for_status()
+    return int(response.headers.get('Content-Length', 0))
 
 @app.post("/contar/{cadena_objetivo}")
 async def contar_busqueda(cadena_objetivo: str):
-    # Reiniciamos variables globales en Redis
+    try:
+        total_bytes = obtener_tamano_archivo()
+    except Exception as e:
+        return {"error": f"Nginx no responde: {e}"}
+
+    print(f"\n--- INICIANDO BÚSQUEDA ---")
+    print(f"📦 Tamaño total del archivo: {total_bytes / (1024**3):.2f} GB")
+    
     r.set('total_matches', 0)
     r.set('tasks_completed', 0)
     r.delete('search_tasks')
     
     start_time = time.time()
-    bytes_por_chunk = TOTAL_BYTES // NUM_CHUNKS
+    inicio = 0
+    num_tareas = 0
+    while inicio < total_bytes:
+        fin = min(inicio + CHUNK_SIZE_BYTES, total_bytes)
+        r.rpush('search_tasks', f"{cadena_objetivo},{inicio},{fin}")
+        inicio = fin
+        num_tareas += 1
     
-    # Encolamos los fragmentos
-    for i in range(NUM_CHUNKS):
-        start_byte = i * bytes_por_chunk
-        end_byte = (i + 1) * bytes_por_chunk if i < (NUM_CHUNKS - 1) else TOTAL_BYTES
-        r.rpush('search_tasks', f"{cadena_objetivo},{start_byte},{end_byte}")
+    print(f"🧩 Archivo dividido en {num_tareas} micro-tareas de {CHUNK_SIZE_MB}MB")
+    r.set('total_tasks_count', num_tareas)
 
-    # EL MAESTRO ESPERA: Monitorea si los workers ya terminaron los 4 chunks
-    while int(r.get('tasks_completed') or 0) < NUM_CHUNKS:
-        await asyncio.sleep(0.5) # Espera medio segundo y vuelve a checar
+    while int(r.get('tasks_completed') or 0) < num_tareas:
+        await asyncio.sleep(0.5)
 
-    # Recolecta el resultado final
     total = int(r.get('total_matches') or 0)
     elapsed = time.time() - start_time
     
-    return {
-        "mensaje": f"Búsqueda masiva finalizada en {elapsed:.2f} segundos.", 
-        "coincidencias_totales": total
-    }
+    print(f"✅ Búsqueda finalizada en {elapsed:.2f}s. Total: {total}")
+    return {"coincidencias": total, "tiempo": elapsed}

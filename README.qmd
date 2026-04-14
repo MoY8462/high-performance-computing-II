@@ -1,0 +1,15 @@
+### Comandos
+
+docker compose stop worker
+
+curl -X POST http://localhost:8000/contar/cadena-a-buscar
+
+### Máquina A
+
+docker compose down
+docker compose up --build --scale worker=2
+
+### Máquina B
+
+docker compose down
+docker compose up --build --scale worker_remoto=10

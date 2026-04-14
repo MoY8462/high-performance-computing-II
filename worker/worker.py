@@ -1,38 +1,54 @@
 import os
+import time
 import redis
 import requests
 import socket
+import threading
 
-redis_host = os.getenv('REDIS_HOST', 'localhost')
-file_url = os.getenv('FILE_URL')
-r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
-worker_id = socket.gethostname() 
+REDIS_HOST = os.getenv('REDIS_HOST', 'localhost')
+FILE_URL = os.getenv('FILE_URL')
+r = redis.Redis(host=REDIS_HOST, port=6379, decode_responses=True, socket_connect_timeout=5)
+worker_id = socket.gethostname()
 
-def contar_en_red(target, start_byte, end_byte):
-    headers = {'Range': f'bytes={start_byte}-{end_byte - 1}'}
-    print(f"[Worker {worker_id}] Iniciando escaneo de {start_byte} a {end_byte}...")
-    local_count = 0
+def mandar_latido():
+    while True:
+        try: r.set(f"worker_live:{worker_id}", "active", ex=10)
+        except: pass
+        time.sleep(5)
+
+def procesar_micro_tarea(target, start, end):
+    # ESTO ES LO QUE QUERÍAS VER EN CONSOLA:
+    print(f"📥 [WORKER {worker_id}] Procesando Rango: {start} -> {end} bytes")
     
+    headers = {'Range': f'bytes={start}-{end - 1}'}
     try:
-        with requests.get(file_url, headers=headers, stream=True) as response:
+        with requests.get(FILE_URL, headers=headers, stream=True) as response:
             response.raise_for_status()
-            
+            local_count = 0
             for line in response.iter_lines():
                 if line and line.decode('utf-8') == target:
                     local_count += 1
-                    # Incremento atómico en la RAM compartida
-                    r.incr('total_matches') 
-                    
+            if local_count > 0:
+                r.incrby('total_matches', local_count)
     except Exception as e:
-        print(f"[Worker {worker_id}] Error: {e}")
-
-    # Avisamos al maestro que este chunk ya se procesó
+        print(f"❌ Error en rango {start}-{end}: {e}")
+    
     r.incr('tasks_completed')
-    print(f"[Worker {worker_id}] Fragmento terminado. Aporté {local_count} coincidencias.")
 
-print(f"[Worker {worker_id}] Listo para contar...")
+# Bucle de conexión con espera
+print(f"🔍 Buscando a Redis en {REDIS_HOST}...")
+while True:
+    try:
+        r.ping()
+        break
+    except redis.exceptions.ConnectionError:
+        time.sleep(2)
+
+print(f"✅ [CONECTADO] Worker {worker_id} esperando tareas...")
+threading.Thread(target=mandar_latido, daemon=True).start()
+
 while True:
     tarea = r.blpop('search_tasks', timeout=0)
     if tarea:
-        datos = tarea[1].split(',')
-        contar_en_red(datos[0], int(datos[1]), int(datos[2]))
+        cadena, inicio, fin = tarea[1].split(',')
+        procesar_micro_tarea(cadena, int(inicio), int(fin))
