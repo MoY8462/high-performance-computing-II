@@ -16,6 +16,7 @@ services:
 
   worker:
     build: ./worker
+    shm_size: '512m'
     environment:
       - REDIS_HOST=redis
       - BASE_URL=http://fileserver/data/chunks/

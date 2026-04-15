@@ -16,3 +16,6 @@ docker compose up --build --scale worker_remoto=10
 
 #### IP
 ipconfig getifaddr en0
+
+### Cadenas
+tail -n 20 data/cadenas.txt
